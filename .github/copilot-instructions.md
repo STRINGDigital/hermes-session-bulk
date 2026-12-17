@@ -18,17 +18,23 @@ installs it with `hermes plugins install STRINGDigital/hermes-session-bulk`.
 3. **No personal data.** No names, email addresses, local file paths, session content,
    tokens or keys in code, comments, tests, commits or PR text.
 4. **No network calls of its own** and no self-updating code. The plugin talks only to the local
-   Hermes gateway through `host.request`.
+   Hermes app: `host.request`, plus the read-only `GET /api/sessions/<id>/messages` through
+   `window.hermesDesktop.api` for the Tool calls panel.
 5. **Deleting stays two-click.** The delete button arms on the first click and deletes on the
    second. Keep that.
 6. **Keep `window.hermesDesktop.api` feature-detected.** It is not part of the SDK.
 7. **Bump `version` in `plugin.yaml`** for any change to `desktop/plugin.js`.
+8. **Do not edit the affectUI block by hand.** The code between `BEGIN affectui tool-call-card`
+   and `END affectui tool-call-card` is affectUI's `tool-call-card-clean.tsx` with types stripped
+   and JSX turned into calls. Keep it as is, and keep `THIRD_PARTY_NOTICES.md` with it.
 
 ## How to check a change
 
 - `node --check` on a copy of `desktop/plugin.js` renamed to `.mjs` must pass (the CI
   workflow does this).
 - The CI workflow also reports the catalog's DOM-reach patterns; do not add new ones.
+- `node scripts/test_tool_calls.mjs desktop/plugin.js` tests how tool calls are paired with
+  their results (CI runs it).
 - You cannot run Hermes Desktop here. Say in the PR what you could not test in the app; the
   maintainer tests UI changes in a real Hermes Desktop before merging.
 

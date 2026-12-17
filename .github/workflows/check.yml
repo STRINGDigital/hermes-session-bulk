@@ -17,6 +17,8 @@ jobs:
         run: |
           cp desktop/plugin.js /tmp/plugin.mjs
           node --check /tmp/plugin.mjs
+      - name: Tool-call pairing tests
+        run: node scripts/test_tool_calls.mjs desktop/plugin.js
       - name: plugin.yaml has name, version, description
         run: |
           for k in name version description; do

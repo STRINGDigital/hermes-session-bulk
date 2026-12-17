@@ -12,6 +12,9 @@ It adds a **Sessions (bulk)** row to the sidebar. The page has two tabs.
 - Select one, several, or all shown, then **Archive** or **Delete** them in one go.
 - Delete asks for a second click and names the count both times. Archive is reversible.
 - "Select all" covers only the rows the filter shows, so hidden rows are never deleted.
+- **Tool calls** on a row folds open that chat's tool calls from its latest 120 messages: tool
+  name, a one-line summary, duration, arguments and result, with failed calls marked. Results
+  are shown as 2,048-character previews. It only reads.
 
 ## Sidebar order
 
@@ -37,8 +40,8 @@ up without a restart.
 
 ## Privacy
 
-Nothing leaves your machine. The plugin reads sessions from your local Hermes
-gateway while the page is open, and stores the sidebar order in its own
+Nothing leaves your machine. The plugin reads sessions (and, when you open
+**Tool calls**, a chat's messages) from your local Hermes app while the page is open, and stores the sidebar order in its own
 local plugin storage. It makes no network calls of its own.
 
 ## Known limits
@@ -48,12 +51,16 @@ local plugin storage. It makes no network calls of its own.
   those labels, the tab shows "No sidebar rows found" and your saved order is kept.
   This is also why the plugin is not in the official catalog yet; a request for
   an SDK hook is open with the Hermes project.
-- **Archive** uses the desktop bridge `window.hermesDesktop.api`, which is not
-  part of the plugin SDK. If a build removes it, the Archive button disables
-  itself and says why. Delete keeps working.
+- **Archive** and **Tool calls** use the desktop bridge `window.hermesDesktop.api`,
+  which is not part of the plugin SDK. If a build removes it, the Archive button
+  disables itself and Tool calls says it is unavailable. Delete keeps working.
 
-Tested on Hermes Desktop v0.21.6 (macOS).
+Tested on Hermes Desktop v0.21.6 (macOS). The Tool calls panel was tested on Hermes
+v1.0.4 (macOS).
 
 ## Licence
 
 MIT. Copyright (c) 2026 String Digital. Contributions welcome.
+
+The tool-call card is from [affectUI](https://github.com/flohoeller/affectui) (MIT); its
+licence is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
