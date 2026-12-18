@@ -11,7 +11,8 @@
 #   DRY_RUN=1  print what would happen, create nothing
 #   FORCE=<check id>  treat that check as fired (to test the issue path)
 #
-# Exit codes: 0 ok, 1 an upstream file could not be read (fail loudly, never pass silently).
+# Exit codes: 0 ok; 1 an upstream file could not be read or an issue could not be opened (fail
+# loudly, never pass silently); 2 every issue was opened but at least one has no assignee.
 set -euo pipefail
 
 UPSTREAM=NousResearch/hermes-agent
@@ -35,10 +36,14 @@ fired=()
 title=()
 body=()
 
+# Plain substring test. Not `printf | grep -q`: grep exits at the first match, printf then gets a
+# broken pipe, and pipefail turns a match into a failure.
+has() { [[ "$1" == *"$2"* ]]; } # text, needle
+
 add() { fired+=("$1"); title+=("$2"); body+=("$3"); }
 
 # A: the SDK can now list sidebar rows -> move Sidebar order off the DOM.
-if [ "$merged" = "true" ] || printf '%s' "$sdk" | grep -qF 'export { useContributions' || [ "$FORCE" = "use-contributions" ]; then
+if [ "$merged" = "true" ] || has "$sdk" 'export { useContributions' || [ "$FORCE" = "use-contributions" ]; then
   add use-contributions \
     "Upstream: plugin SDK exports useContributions, move Sidebar order off the DOM" \
     "NousResearch/hermes-agent#155192 merged or \`useContributions\` is now exported from \`apps/desktop/src/sdk/index.ts\`.
@@ -47,7 +52,7 @@ Task: in \`desktop/plugin.js\`, replace \`discoverRows()\` (the \`data-tour\` DO
 fi
 
 # B: the sidebar row tag the Sidebar order tab reads is gone.
-if ! printf '%s' "$sidebar" | grep -qF 'data-tour={`sidebar-nav-${item.id}`}' || [ "$FORCE" = "row-tag" ]; then
+if ! has "$sidebar" 'data-tour={`sidebar-nav-${item.id}`}' || [ "$FORCE" = "row-tag" ]; then
   add row-tag \
     "Upstream: sidebar row tag changed, Sidebar order cannot find rows" \
     "\`apps/desktop/src/app/chat/sidebar/index.tsx\` on upstream main no longer contains \`data-tour={\\\`sidebar-nav-\${item.id}\\\`}\`. The Sidebar order tab finds rows through that tag and will show \"No sidebar rows found\" after users update Hermes.
@@ -56,7 +61,7 @@ Task: find how upstream now marks nav rows and update \`discoverRows()\` in \`de
 fi
 
 # C: the order hook itself is gone.
-if ! printf '%s' "$sdk" | grep -qF 'SIDEBAR_NAV_PREFS_AREA' || [ "$FORCE" = "prefs-area" ]; then
+if ! has "$sdk" 'SIDEBAR_NAV_PREFS_AREA' || [ "$FORCE" = "prefs-area" ]; then
   add prefs-area \
     "Upstream: SIDEBAR_NAV_PREFS_AREA no longer exported, plugin will fail to load" \
     "\`apps/desktop/src/sdk/index.ts\` on upstream main no longer exports \`SIDEBAR_NAV_PREFS_AREA\`. \`desktop/plugin.js\` imports it by name, so after users update Hermes the import fails and the whole plugin stops loading.
@@ -66,23 +71,49 @@ fi
 
 echo "checks: pr155192_merged=$merged fired=${fired[*]:-none} force=${FORCE:-none} dry_run=$DRY_RUN"
 
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+
+open_issue() { # gh api args -> issue URL on stdout; fails if no issue was created
+  local out
+  # On an HTTP error gh prints the error JSON to stdout, so check the exit code and the shape.
+  out=$(gh api "repos/$REPO/issues" "$@" --jq .html_url 2>"$err") || return 1
+  [[ "$out" == https://github.com/*/issues/* ]] || return 1
+  printf '%s' "$out"
+}
+
+unassigned=0
+unopened=0
 for i in "${!fired[@]}"; do
   t=${title[$i]}
-  existing=$(gh issue list --repo "$REPO" --state open --search "\"$t\" in:title" --json title --jq "map(select(.title == \"$t\")) | length")
+  if ! existing=$(gh issue list --repo "$REPO" --state open --search "\"$t\" in:title" --json title --jq "map(select(.title == \"$t\")) | length"); then
+    echo "LOOKUP FAILED, opening anyway (a duplicate beats a lost alarm): $t"
+    existing=0
+  fi
   if [ "$existing" != "0" ]; then echo "SKIP open issue exists: $t"; continue; fi
   if [ "$DRY_RUN" = "1" ]; then echo "WOULD OPEN + assign Copilot: $t"; continue; fi
-  if url=$(gh api "repos/$REPO/issues" -f title="$t" -f body="${body[$i]}" -f 'assignees[]=copilot-swe-agent[bot]' --jq .html_url 2>/tmp/assign.err) \
-     && [ "$(gh api "${url/https:\/\/github.com\//repos/}" --jq '[.assignees[].login] | join(",")' 2>/dev/null)" != "" ]; then
-    echo "OPENED + assigned: $url"
-  else
-    # The issue may exist without an assignee, or creation failed. Never fail silently.
-    echo "ASSIGN FAILED: $t ($(head -c 300 /tmp/assign.err)) url=${url:-none}"
-    if [ -z "${url:-}" ]; then
-      url=$(gh api "repos/$REPO/issues" -f title="$t" -f body="${body[$i]}
-
-_Automatic Copilot assignment failed; assign Copilot by hand._" --jq .html_url)
-      echo "OPENED without assignee: $url"
+  if url=$(open_issue -f title="$t" -f body="${body[$i]}" -f 'assignees[]=copilot-swe-agent[bot]'); then
+    who=$(gh api "${url/https:\/\/github.com\//repos/}" --jq '[.assignees[].login] | join(",")' 2>/dev/null) || who=
+    if [ -n "$who" ]; then
+      echo "OPENED + assigned: $url"
+    else
+      echo "OPENED without assignee (assign Copilot by hand): $url"
+      unassigned=1
     fi
-    exit 2
+    continue
+  fi
+  # The Actions token may not assign agents (HTTP 403), and then no issue was created.
+  echo "ASSIGN FAILED: $t ($(head -c 300 "$err"))"
+  if url=$(open_issue -f title="$t" -f body="${body[$i]}
+
+_Automatic Copilot assignment failed; assign Copilot by hand._"); then
+    echo "OPENED without assignee (assign Copilot by hand): $url"
+    unassigned=1
+  else
+    echo "NOT OPENED: $t ($(head -c 300 "$err"))"
+    unopened=1
   fi
 done
+
+if [ "$unopened" = "1" ]; then exit 1; fi
+if [ "$unassigned" = "1" ]; then exit 2; fi
