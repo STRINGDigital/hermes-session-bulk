@@ -1453,7 +1453,7 @@ function pairToolCalls(messages, nowMs = Date.now()) {
   })
 }
 
-function ToolCallsPanel({ sessionId }) {
+function ToolCallsPanel({ sessionId, owner }) {
   const [state, setState] = useState({ phase: 'loading' })
   const [tick, setTick] = useState(0)
   const running = state.phase === 'done' && state.calls.some(c => c.status === 'running')
@@ -1470,7 +1470,8 @@ function ToolCallsPanel({ sessionId }) {
       return
     }
     const q = `limit=${TOOL_PAGE}&order=latest&include_compacted=true&tool_preview_chars=${TOOL_PREVIEW_CHARS}`
-    api({ path: `/api/sessions/${encodeURIComponent(sessionId)}/messages?${q}`, method: 'GET' })
+    const profileQuery = owner?.profile ? '&profile=' + encodeURIComponent(owner.profile) : ''
+    api({ ...owner, path: `/api/sessions/${encodeURIComponent(sessionId)}/messages?${q}${profileQuery}`, method: 'GET' })
       .then(res => {
         if (!live) return
         const pg = res?.pagination
@@ -1478,7 +1479,7 @@ function ToolCallsPanel({ sessionId }) {
       })
       .catch(err => { if (live) setState({ phase: 'error', message: String(err?.message ?? err).slice(0, 300) }) })
     return () => { live = false }
-  }, [sessionId, tick])
+  }, [sessionId, owner, tick])
 
   const note = 'px-3 pb-3 pl-9 text-[0.6875rem] text-(--ui-text-tertiary)'
   if (state.phase === 'loading' && !state.calls) return jsx('div', { className: note, children: 'Loading tool calls…' })
@@ -1533,9 +1534,14 @@ function Page() {
   const load = useCallback(async () => {
     setError(null)
     try {
+      // Capture the listing socket's scope before awaiting it. A focused chat
+      // may belong to another profile, and REST otherwise uses its default.
+      const profile = host.state?.gatewayProfile?.get?.()
+      const connectionId = host.state?.connectionId?.get?.()
+      const owner = { ...(profile && { profile }), ...(connectionId && { connectionId }) }
       const res = await host.request('session.list', {})
       const list = (res?.sessions ?? []).slice().sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0))
-      setSessions(list)
+      setSessions(list.map(row => ({ ...row, owner })))
       // Drop selections whose sessions no longer exist, so a stale id can never
       // be sent to session.delete after a refresh.
       setSelected(prev => new Set([...prev].filter(id => list.some(s => s.id === id))))
@@ -1733,7 +1739,7 @@ function Page() {
                   })
                     ]
                   }),
-                  openTools.has(s.id) && jsx(ToolCallsPanel, { sessionId: s.id })
+                  openTools.has(s.id) && jsx(ToolCallsPanel, { sessionId: s.id, owner: s.owner })
                     ]
                   }, s.id)
                 )

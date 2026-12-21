@@ -60,6 +60,39 @@ check(preview('{"error":"oops\nmore').status === 'unknown', 'malformed preview c
 check(preview('{"success":true,"exit_code":2').status === 'unknown', 'unfinished exit code cannot confirm success')
 check(preview('{"exit_code":0,"success":fal').status === 'unknown', 'cut boolean cannot confirm success')
 check(preview('{"success":false,"exit_code":0').status === 'error', 'prior failure survives an incomplete status')
+// Exercise the row and panel with an isolated SDK and bridge.
+const pageCode = src.slice(a, src.indexOf('export default', b))
+const walk = x => Array.isArray(x) ? x.flatMap(walk) : x && typeof x === 'object' ? [x, ...walk(x.children)] : []
+async function panelRequest(state) {
+  let slots = [], i = 0, first = true, request
+  const useState = initial => {
+    const n = i++
+    if (first) slots[n] = typeof initial === 'function' ? initial() : initial
+    return [slots[n], v => { slots[n] = typeof v === 'function' ? v(slots[n]) : v }]
+  }
+  const jsx = (type, props) => ({ type, ...props })
+  const host = { state, request: async () => ({ sessions: [{ id: 'example' }] }) }
+  const api = async req => { request = req; return { messages: [] } }
+  const env = { host, window: { hermesDesktop: { api } }, useState, useEffect: f => first && f(),
+    useCallback: f => f, useMemo: f => f(), jsx, jsxs: jsx, fmtDate: () => '', btn: '' }
+  const { Page, ToolCallsPanel } = Function(...Object.keys(env), pageCode + ';return {Page, ToolCallsPanel}')(...Object.values(env))
+  const render = (fn, props) => { i = 0; return walk(fn(props)) }
+  render(Page)
+  await Promise.resolve()
+  first = false
+  host.state = { gatewayProfile: { get: () => 'other' } }
+  render(Page).find(x => x.children === 'Tool calls').onClick()
+  const props = render(Page).find(x => x.type === ToolCallsPanel)
+  first = true
+  slots = []
+  render(ToolCallsPanel, props)
+  return request
+}
+const scoped = await panelRequest({ gatewayProfile: { get: () => 'demo 1' }, connectionId: { get: () => 'local' } })
+check(scoped?.method === 'GET' && scoped.profile === 'demo 1' && scoped.connectionId === 'local' &&
+  new URLSearchParams(scoped.path.split('?')[1]).get('profile') === 'demo 1', 'messages use the listing gateway and profile even after focus changes')
+const legacy = await panelRequest()
+check(legacy?.method === 'GET' && !legacy.path.includes('profile=') && !legacy.profile, 'older SDK keeps its original messages request')
 const fails = out.filter(l => l.startsWith('FAIL')).length
 console.log(out.join('\n'))
 console.log('TOOL_CALLS_TEST_DONE')

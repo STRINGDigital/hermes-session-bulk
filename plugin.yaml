@@ -1,5 +1,5 @@
 name: session-bulk
-version: 1.1.1
+version: 1.1.2
 description: "Sessions (bulk) for Hermes Desktop: list, filter, multi-select, archive and delete sessions, see each chat's tool calls, and reorder the sidebar rows (Default, A-Z, Z-A, or drag-and-drop Custom)."
 author: String Digital
 license: MIT
