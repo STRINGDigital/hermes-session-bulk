@@ -1339,14 +1339,47 @@ function toolSummary(args) {
   return typeof args === 'string' ? args.split('\n')[0].slice(0, 90) : undefined
 }
 
-function toolFailedText(raw) {
-  // A trimmed preview is not valid JSON; read the two failure fields from the text itself.
-  if (typeof raw !== 'string') return null
-  const err = raw.match(/"error"\s*:\s*"((?:[^"\\]|\\.){1,300})/)
-  if (err) return err[1]
-  const code = raw.match(/"exit_code"\s*:\s*(-?\d+)/)
-  if (code && Number(code[1]) !== 0) return `Exit code ${code[1]}`
-  return null
+// Hermes can return a complete JSON envelope with shortened output, or a raw
+// prefix cut inside a value. Only trust complete outer fields before the cut.
+function previewFields(value) {
+  if (typeof value !== 'string') return value
+  const text = value.trimStart()
+  if (!text.startsWith('{')) return null
+  let depth = 0, quoted = false, boundary = -1
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (ch === '\\') i++
+      else if (ch === '"') quoted = false
+    } else if (ch === '"') quoted = true
+    else if (ch === '{' || ch === '[') depth++
+    else if (ch === '}' || ch === ']') depth--
+    else if (ch === ',' && depth === 1) boundary = i
+  }
+  // A cut can land immediately after a boolean or inside a long error.
+  // Only inspect the outer member after the last complete separator.
+  const tail = text.slice(boundary < 0 ? 1 : boundary + 1)
+  if (/^\s*"success"\s*:\s*false\s*$/.test(tail)) return { success: false }
+  const partial = tail.match(/^\s*"error"\s*:\s*([\s\S]*)$/)
+  if (partial) {
+    const value = partial[1]
+    const failure = { error: 'Tool reported an error (partial preview)' }
+    if (/^[{\[]/.test(value)) return failure
+    if (value.startsWith('"')) {
+      // Decode complete escapes, even if the last escape was cut in half.
+      const prefix = value.match(/^"(?:[^"\\]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*/)[0]
+      try {
+        if (JSON.parse(prefix + '"').trim()) return failure
+      } catch { /* Malformed text cannot establish a failure. */ }
+    }
+  }
+  if (boundary < 0) return null
+  try {
+    const prior = JSON.parse(text.slice(0, boundary) + '}')
+    // A cut status field can contradict an earlier success, never erase a failure.
+    const unfinished = partial || /^\s*"(?:exit_code|success)"\s*:/.test(tail)
+    return unfinished && !toolFailed(prior) ? null : prior
+  } catch { return null }
 }
 
 function toolFailed(result) {
@@ -1401,12 +1434,14 @@ function pairToolCalls(messages, nowMs = Date.now()) {
     if (c.res) {
       const raw = c.res.content
       result = parseMaybeJson(typeof raw === 'string' ? raw : raw ?? '')
+      const fields = c.res.content_truncated ? previewFields(result) : result
+      error = toolFailed(fields) ?? undefined
+      const unknown = c.res.content_truncated && fields?.success !== true && fields?.exit_code !== 0
+      status = error ? 'error' : unknown ? 'unknown' : 'success'
       if (c.res.content_truncated) {
-        const n = c.res.content_chars ?? c.res.content_bytes
-        result = `${typeof raw === 'string' ? raw : JSON.stringify(raw)}\n… preview: first ${TOOL_PREVIEW_CHARS.toLocaleString()}${n ? ` of ${Number(n).toLocaleString()}` : ''} characters. Open the session for the rest.`
+        const n = c.res.content_chars
+        result = `${typeof raw === 'string' ? raw : JSON.stringify(raw)}\n… preview${n ? ` (full result: ${Number(n).toLocaleString()} characters)` : ''}. Open the session for the rest.`
       }
-      error = (c.res.content_truncated ? toolFailedText(raw) : toolFailed(result)) ?? undefined
-      status = error ? 'error' : 'success'
     } else {
       const last = i === calls.length - 1
       const recent = startedAt && nowMs - startedAt < 10 * 60 * 1000
@@ -1464,7 +1499,15 @@ function ToolCallsPanel({ sessionId }) {
       jsx(AffectToolCall.ToolCallGroup, {
         defaultOpen: true,
         label: `${shown.length} tool call${shown.length === 1 ? '' : 's'}`,
-        children: shown.map(c => jsx(AffectToolCall.ToolCallCard, {
+        // The embedded card only supports running, success and error.
+        children: shown.map(c => c.status === 'unknown' ? jsxs('details', {
+          className: 'px-3 py-2 text-xs',
+          children: [
+            jsx('summary', { className: 'cursor-pointer', children: `${c.name} · Status unknown (preview)${c.summary ? ' · ' + c.summary : ''}` }),
+            jsx('pre', { className: 'whitespace-pre-wrap break-words', children: JSON.stringify(c.args, null, 2) }),
+            jsx('pre', { className: 'whitespace-pre-wrap break-words', children: c.result })
+          ]
+        }, c.id) : jsx(AffectToolCall.ToolCallCard, {
           name: c.name, summary: c.summary, status: c.status, args: c.args, result: c.result,
           error: c.error, startedAt: c.startedAt, duration: c.duration
         }, c.id))

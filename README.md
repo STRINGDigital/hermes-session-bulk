@@ -12,9 +12,12 @@ It adds a **Sessions (bulk)** row to the sidebar. The page has two tabs.
 - Select one, several, or all shown, then **Archive** or **Delete** them in one go.
 - Delete asks for a second click and names the count both times. Archive is reversible.
 - "Select all" covers only the rows the filter shows, so hidden rows are never deleted.
-- **Tool calls** on a row folds open that chat's tool calls from its latest 120 messages: tool
-  name, a one-line summary, duration, arguments and result, with failed calls marked. Results
-  are shown as 2,048-character previews. It only reads.
+- **Tool calls** on a row reads the latest 120 messages and shows up to 80 of the most
+  recent calls. Expand a call for its arguments and result. The panel requests 2,048-character
+  previews. Hermes may keep structured results whole or shorten individual output fields.
+  A top-level error, nonzero exit code or `success: false` marks a failure. A shortened
+  result without a clear outcome shows **Status unknown**. Open the session for the full result.
+  The panel only reads.
 
 ## Sidebar order
 
